@@ -1,12 +1,39 @@
 #include "value_iteration2/ValueIterator.h"
 #include "rclcpp/rclcpp.hpp"
+#include <algorithm>
+#include <cmath>
 #include <unordered_set>
+#include <vector>
 #if 0
 #include <grid_map_ros/grid_map_ros.hpp>
 #include <grid_map_msgs/msg/grid_map.hpp>
 #endif
 
 namespace value_iteration2 {
+
+namespace {
+
+int normalizeDeg(int deg)
+{
+	while(deg < 0)
+		deg += 360;
+	while(deg >= 360)
+		deg -= 360;
+	return deg;
+}
+
+bool thetaBinMatchesHeading(int it, double t_resolution, int heading_deg, int margin_deg)
+{
+	int t0 = it * t_resolution;
+	int t1 = (it + 1) * t_resolution;
+	int heading_2 = heading_deg > 180 ? heading_deg - 360 : heading_deg + 360;
+
+	return (heading_deg - margin_deg <= t0 && t1 <= heading_deg + margin_deg) ||
+	       (heading_2 - margin_deg <= t0 && t1 <= heading_2 + margin_deg);
+}
+
+}  // namespace
+
 
 ValueIterator::ValueIterator(std::vector<Action> &actions, int thread_num)
 	: actions_(actions), ros_clock_(RCL_SYSTEM_TIME), idling_(true), 
@@ -228,33 +255,43 @@ uint64_t ValueIterator::valueIteration(State &s)
 
 void ValueIterator::valueIterationWorkerAstar(nav_msgs::msg::Path path)
 {
+	if(path.poses.empty())
+		return;
+
+	/* Compute travel headings along start→goal before reversing the path.
+	 * A* poses carry position only; orientation is taken from consecutive points. */
+	std::vector<int> headings(path.poses.size());
+	int last_heading = normalizeDeg(goal_t_);
+	for(size_t i = 0; i + 1 < path.poses.size(); ++i){
+		double dx = path.poses[i + 1].pose.position.x - path.poses[i].pose.position.x;
+		double dy = path.poses[i + 1].pose.position.y - path.poses[i].pose.position.y;
+		if(dx * dx + dy * dy > 1e-12)
+			last_heading = normalizeDeg((int)std::lround(std::atan2(dy, dx) * 180.0 / M_PI));
+		headings[i] = last_heading;
+	}
+	headings.back() = last_heading;
+
 	std::reverse(path.poses.begin(), path.poses.end());
-	int gein = 20000,i=0;
-	for(auto disp : path.poses){
-		
+	std::reverse(headings.begin(), headings.end());
+
+	const int gein = 20000;
+	for(size_t i = 0; i < path.poses.size(); ++i){
+		const auto &disp = path.poses[i];
 		int ix = (int)floor( (disp.pose.position.x - map_origin_x_)/xy_resolution_ );
 		int iy = (int)floor( (disp.pose.position.y - map_origin_y_)/xy_resolution_ );
-	
-		for(int t=0; t<cell_num_t_;t++){
+		if(not inMapArea(ix, iy))
+			continue;
 
-			auto index=toIndex(ix,iy,t);
-			states_[index].total_cost_ = i * gein;
-		
-		}
-		
-		++i;
+		uint64_t cost = static_cast<uint64_t>(i) * gein;
+		for(int t = 0; t < cell_num_t_; ++t){
+			if(not thetaBinMatchesHeading(t, t_resolution_, headings[i], goal_margin_theta_))
+				continue;
 
-	}
-	/*
-	std::vector<int> index;
-	setAstarSweepOrder(index, ix, iy, radius);
-	//RCLCPP_INFO(rclcpp::get_logger("Aster"), "%d %d:A*!!!",ix,iy);
-	for(int i=0;i<n;i++){
-		for(int t : index){
-			valueIteration(states_[t]);
+			auto index = toIndex(ix, iy, t);
+			if(cost < states_[index].total_cost_)
+				states_[index].total_cost_ = cost;
 		}
 	}
-	*/
 }
 
 /*
