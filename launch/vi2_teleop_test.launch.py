@@ -102,8 +102,9 @@ def generate_launch_description():
     )
 
     usage = LogInfo(msg=[
-        'vi2_teleop_test: drive with teleop (i/j/l/, keys). ',
-        'Set goal in RViz (2D Goal Pose). ',
+        'vi2_teleop_test: set pose with RViz 2D Pose Estimate (/initialpose). ',
+        'Drive with teleop (i/j/l/, keys). ',
+        'Set goal with 2D Goal Pose. ',
         'VI cmd_vel is remapped to /cmd_vel_vi (ignored). ',
         'If teleop has no keyboard focus, run: ',
         'ros2 run teleop_twist_keyboard teleop_twist_keyboard'
